@@ -126,9 +126,9 @@ DEFAULT_CONFIG = _apply_env_overrides({
     # routed to vendors you didn't choose. For ordered fallback, list several,
     # e.g. "yfinance,alpha_vantage". "default" uses all available vendors.
     "data_vendors": {
-        "core_stock_apis": "yfinance",       # Options: alpha_vantage, yfinance
-        "technical_indicators": "yfinance",  # Options: alpha_vantage, yfinance
-        "fundamental_data": "yfinance",      # Options: alpha_vantage, yfinance
+        "core_stock_apis": "akshare",        # Options: alpha_vantage, yfinance, akshare (A 股推荐)
+        "technical_indicators": "akshare",   # Options: alpha_vantage, yfinance, akshare
+        "fundamental_data": "akshare",       # Options: alpha_vantage, yfinance, akshare
         "news_data": "yfinance",             # Options: alpha_vantage, yfinance
         "macro_data": "fred",                # Options: fred (needs FRED_API_KEY)
         "prediction_markets": "polymarket",  # Options: polymarket (keyless)

@@ -30,6 +30,13 @@ from .y_finance import (
 )
 from .yfinance_news import get_global_news_yfinance, get_news_yfinance
 
+from .akshare_data import (
+    get_balance_sheet as get_akshare_balance_sheet,
+    get_fundamentals as get_akshare_fundamentals,
+    get_indicator as get_akshare_indicator,
+    get_stock as get_akshare_stock,
+)
+
 logger = logging.getLogger(__name__)
 
 # Tools organized by category
@@ -82,6 +89,7 @@ VENDOR_LIST = [
     "fred",
     "polymarket",
     "alpha_vantage",
+    "akshare",
 ]
 
 # Optional enrichment categories. These add macro/event context to the news
@@ -97,16 +105,19 @@ VENDOR_METHODS = {
     "get_stock_data": {
         "alpha_vantage": get_alpha_vantage_stock,
         "yfinance": get_YFin_data_online,
+        "akshare": get_akshare_stock,
     },
     # technical_indicators
     "get_indicators": {
         "alpha_vantage": get_alpha_vantage_indicator,
         "yfinance": get_stock_stats_indicators_window,
+        "akshare": get_akshare_indicator,
     },
     # fundamental_data
     "get_fundamentals": {
         "alpha_vantage": get_alpha_vantage_fundamentals,
         "yfinance": get_yfinance_fundamentals,
+        "akshare": get_akshare_fundamentals,
     },
     "get_balance_sheet": {
         "alpha_vantage": get_alpha_vantage_balance_sheet,

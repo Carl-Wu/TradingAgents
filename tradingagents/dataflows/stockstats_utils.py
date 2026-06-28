@@ -8,6 +8,7 @@ import yfinance as yf
 from stockstats import wrap
 from yfinance.exceptions import YFRateLimitError
 
+from .akshare_data import _parse_a_share_symbol
 from .config import get_config
 from .symbol_utils import NoMarketDataError, normalize_symbol
 from .utils import safe_ticker_component
@@ -128,6 +129,8 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     Downloads 5 years of data up to today and caches per symbol. On
     subsequent calls the cache is reused. Rows after curr_date are
     filtered out so backtests never see future prices.
+    
+    For A-share stocks (.SS, .SZ), uses akshare; otherwise uses yfinance.
     """
     # Resolve broker/forex symbols (XAUUSD+ -> GC=F) to Yahoo's convention,
     # then reject values that would escape the cache directory when
@@ -138,13 +141,25 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     config = get_config()
     curr_date_dt = pd.to_datetime(curr_date)
 
+    # Check if this is an A-share stock
+    is_a_share = canonical.endswith('.SS') or canonical.endswith('.SZ') or canonical.endswith('.SH')
+
+    if is_a_share:
+        # Use akshare for A-share stocks
+        return _load_ohlcv_akshare(symbol, curr_date, config)
+    else:
+        # Use yfinance for other markets
+        return _load_ohlcv_yfinance(symbol, curr_date, canonical, safe_symbol, config)
+
+
+def _load_ohlcv_yfinance(symbol, curr_date, canonical, safe_symbol, config):
+    """Load OHLCV using yfinance."""
+    curr_date_dt = pd.to_datetime(curr_date)
+
     # Cache uses a fixed window (5y to today) so one file per symbol.
     today_date = pd.Timestamp.today()
     start_date = today_date - pd.DateOffset(years=5)
     start_str = start_date.strftime("%Y-%m-%d")
-    # yfinance ``end`` is EXCLUSIVE; request tomorrow so today's row is included
-    # when curr_date is the current day (#986). Look-ahead is still prevented by
-    # the curr_date filter below.
     end_str = (today_date + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
     os.makedirs(config["data_cache_dir"], exist_ok=True)
@@ -153,9 +168,6 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
         f"{safe_symbol}-YFin-data-{start_str}-{end_str}.csv",
     )
 
-    # A cached file may be empty if a prior fetch failed (unknown symbol,
-    # transient rate limit). Treat an empty/columnless cache as a miss and
-    # re-fetch rather than serving the poisoned file forever.
     data = None
     if os.path.exists(data_file):
         cached = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
@@ -172,7 +184,6 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
             auto_adjust=True,
         ))
         downloaded = _ensure_date_column(downloaded.reset_index())
-        # Only cache real data — never persist an empty frame.
         if downloaded.empty or "Close" not in downloaded.columns:
             raise NoMarketDataError(
                 symbol, canonical, "Yahoo Finance returned no rows"
@@ -181,14 +192,84 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
         data = downloaded
 
     data = _clean_dataframe(data)
-
-    # Filter to curr_date to prevent look-ahead bias in backtesting
     data = data[data["Date"] <= curr_date_dt]
-
-    # Reject a stale frame (latest row far older than curr_date) rather than
-    # feeding year-old prices into indicators (#1021).
     _assert_ohlcv_not_stale(data, curr_date, symbol, canonical)
 
+    return data
+
+
+def _load_ohlcv_akshare(symbol, curr_date, config):
+    """Load OHLCV using akshare for A-share stocks."""
+    import akshare as ak
+    
+    curr_date_dt = pd.to_datetime(curr_date)
+    code, market = _parse_a_share_symbol(symbol)
+    
+    # Calculate date range (5 years back)
+    today_date = pd.Timestamp.today()
+    start_date = today_date - pd.DateOffset(years=5)
+    start_str = start_date.strftime("%Y%m%d")
+    end_str = today_date.strftime("%Y%m%d")
+    
+    # Cache file path
+    safe_symbol = safe_ticker_component(symbol)
+    os.makedirs(config["data_cache_dir"], exist_ok=True)
+    data_file = os.path.join(
+        config["data_cache_dir"],
+        f"{safe_symbol}-akshare-data-{start_str}-{end_str}.csv",
+    )
+    
+    # Try cache first
+    data = None
+    if os.path.exists(data_file):
+        cached = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
+        if not cached.empty and "Close" in cached.columns:
+            data = cached
+    
+    if data is None:
+        try:
+            df = ak.stock_zh_a_hist(
+                symbol=code,
+                period="daily",
+                start_date=start_str,
+                end_date=end_str,
+                adjust="qfq"
+            )
+            
+            if df.empty:
+                raise NoMarketDataError(
+                    symbol, code, "akshare returned no rows"
+                )
+            
+            # Rename columns to match yfinance format
+            df = df.rename(columns={
+                '日期': 'Date',
+                '开盘': 'Open',
+                '收盘': 'Close',
+                '最高': 'High',
+                '最低': 'Low',
+                '成交量': 'Volume',
+            })
+            
+            # Keep only standard columns
+            df = df[['Date', 'Open', 'High', 'Low', 'Close', 'Volume']]
+            
+            # Parse dates
+            df['Date'] = pd.to_datetime(df['Date'])
+            
+            # Cache the data
+            df.to_csv(data_file, index=False, encoding="utf-8")
+            data = df
+            
+        except Exception as e:
+            raise NoMarketDataError(
+                symbol, code, f"akshare error: {str(e)}"
+            )
+    
+    data = _clean_dataframe(data)
+    data = data[data["Date"] <= curr_date_dt]
+    _assert_ohlcv_not_stale(data, curr_date, symbol, symbol)
+    
     return data
 
 
